@@ -2,11 +2,12 @@
 
 Mỗi bản phát hành có một mục `## vX.Y.Z`. Nội dung mục được đăng nguyên văn làm ghi chú trên GitHub Releases và hiện trong tool, ở **Cài đặt → Phiên bản**. Viết bằng tiếng Việt, cho người dùng đọc: nói về thay đổi họ thấy được, không nói về code.
 
-## Chưa phát hành
+## v2.20.0
 
-- **Nạp nhanh Cookie đăng nhập cho tài khoản Muse (`CON-253`):**
-  - Hỗ trợ dán nguyên chuỗi Cookie khi mua tài khoản (dạng `pass|wd=1920x1080; datr=...; hatch_sess=...`, `wd=...; hatch_sess=...` hoặc JSON Cookie) ngay lúc bấm **+ Thêm tài khoản Muse** hoặc trong mục **▶ Sửa / Cookie → Nạp Cookie** của từng tài khoản trên trang **Bot Muse** (`/bot`).
-  - Tool tự động nạp Cookie thẳng vào hồ sơ Chrome riêng của tài khoản đó, mở ngầm trang Muse để kiểm tra phiên và chuyển ngay sang trạng thái **Sẵn sàng** (kèm % hạn mức token nếu có) mà không cần mở hòm thư lấy mã OTP 6 số.
+**Nạp nhanh Cookie đăng nhập cho tài khoản Muse (không cần mở mail lấy mã OTP 6 số).**
+
+- Hỗ trợ dán nguyên chuỗi Cookie bên bán cấp (dạng `pass|wd=1920x1080; datr=...; hatch_sess=...`, `3.Cookies:...`, `wd=...; hatch_sess=...` hoặc JSON Cookie) ngay tại dòng **+ Thêm tài khoản Muse** hoặc trong nút **▶ Sửa / Cookie → Nạp Cookie** của từng tài khoản trên trang **Bot Muse**.
+- Tool tự động nạp Cookie vào hồ sơ Chrome riêng của tài khoản đó (qua đúng Proxy đã gắn nếu có), mở ngầm trang Muse để kiểm tra phiên và chuyển ngay trạng thái tài khoản sang **Sẵn sàng** (kèm % hạn mức token nếu đọc được).
 
 ## v2.19.2
 
