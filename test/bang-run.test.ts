@@ -98,6 +98,7 @@ describe("yêu cầu gửi Muse (17.4)", () => {
 
     for (const r of [one, shirt, two]) {
       expect("text" in r && r.text.endsWith(`\n${NO_ASK_LINE}`)).toBe(true);
+      expect("text" in r && r.text).toContain("Hãy làm và trả ra cả ảnh cả video đầu ra luôn trong 1 lần chạy.");
     }
     // Máy đã lưu mẫu riêng vẫn có câu này (CON-89).
     for (const n of [1, 3]) {
