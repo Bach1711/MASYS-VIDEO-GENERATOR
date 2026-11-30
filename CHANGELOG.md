@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục `## vX.Y.Z`. Nội dung mục được đăng nguyên văn làm ghi chú trên GitHub Releases và hiện trong tool, ở **Cài đặt → Phiên bản**. Viết bằng tiếng Việt, cho người dùng đọc: nói về thay đổi họ thấy được, không nói về code.
 
+## v2.19.2
+
+**Cập nhật prompt hệ thống tạo video (không tính hook) để Muse tạo liền cả ảnh và video trong 1 lần chạy.**
+
+- Thêm câu *"Hãy làm và trả ra cả ảnh cả video đầu ra luôn trong 1 lần chạy."* vào chỉ thị hệ thống ở cuối mỗi yêu cầu tạo video để Muse không dừng lại chờ nhắc sau khi tạo xong ảnh Bước 1.
+
 ## v2.19.1
 
 **Chế độ Luân phiên chỉ bật các tài khoản đã đăng nhập (`Sẵn sàng`); tài khoản chưa đăng nhập không bị mở trình duyệt và không làm ngắt lô.**

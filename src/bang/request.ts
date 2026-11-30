@@ -50,7 +50,7 @@ export const NO_ASK_LINE = "Không hỏi lại, không đưa ra lựa chọn, kh
  * Nguyên văn đã duyệt, không sửa nếu chưa hỏi.
  */
 export const IMAGE_FIRST_LINE =
-  "Luôn làm đúng 2 bước theo thứ tự, không gộp, không bỏ bước: Bước 1 – tạo ảnh người mẫu đã mặc đúng chiếc áo, đúng khung hình mở đầu của video, và gửi ảnh đó vào cuộc trò chuyện này. Bước 2 – chỉ sau khi ảnh đã hiện trong cuộc trò chuyện, tạo video từ chính ảnh vừa gửi. Không tạo video thẳng từ ảnh đính kèm.";
+  "Luôn làm đúng 2 bước theo thứ tự, không gộp, không bỏ bước: Bước 1 – tạo ảnh người mẫu đã mặc đúng chiếc áo, đúng khung hình mở đầu của video, và gửi ảnh đó vào cuộc trò chuyện này. Bước 2 – chỉ sau khi ảnh đã hiện trong cuộc trò chuyện, tạo video từ chính ảnh vừa gửi. Không tạo video thẳng từ ảnh đính kèm. Hãy làm và trả ra cả ảnh cả video đầu ra luôn trong 1 lần chạy.";
 
 const withNoAsk = (text: string) => `${text.trimEnd()}\n${IMAGE_FIRST_LINE}\n${NO_ASK_LINE}`;
 
