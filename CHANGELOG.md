@@ -2,7 +2,7 @@
 
 Mỗi bản phát hành có một mục `## vX.Y.Z`. Nội dung mục được đăng nguyên văn làm ghi chú trên GitHub Releases và hiện trong tool, ở **Cài đặt → Phiên bản**. Viết bằng tiếng Việt, cho người dùng đọc: nói về thay đổi họ thấy được, không nói về code.
 
-## Chưa phát hành
+## v2.19.1
 
 **Chế độ Luân phiên chỉ bật các tài khoản đã đăng nhập (`Sẵn sàng`); tài khoản chưa đăng nhập không bị mở trình duyệt và không làm ngắt lô.**
 
