@@ -44,7 +44,7 @@ export interface ParsedMuseCookie {
  */
 export function parseMuseCookieString(
   raw: string | null | undefined,
-  museUrl = "https://muse.ai/",
+  museUrl?: string | null,
 ): { ok: true; cookies: ParsedMuseCookie[] } | { ok: false; message: string } {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return { ok: false, message: "Chưa dán chuỗi Cookie." };
@@ -52,7 +52,7 @@ export function parseMuseCookieString(
 
   let baseDomain = ".muse.ai";
   try {
-    const host = new URL(museUrl).hostname.toLowerCase();
+    const host = new URL(museUrl || "https://muse.ai/").hostname.toLowerCase();
     if (host && host !== "localhost" && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
       const parts = host.split(".");
       baseDomain = parts.length >= 2 ? `.${parts.slice(-2).join(".")}` : host;
