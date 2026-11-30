@@ -7,7 +7,16 @@ import { getRow, queueHook, setHookError, setHookVideo, setRowVideo } from "../b
 import { HOOK_PHASE } from "../bang/run.js";
 import { BotError, type WatchResult } from "../bot/museBot.js";
 import { chat as chatSel } from "../bot/museSelectors.js";
-import { findNextAvailableAccount, getActiveMuseAccount, listMuseAccounts, setAccountQuotaExhausted, setActiveMuseAccount, type MuseAccount } from "../db/accounts.js";
+import {
+  findNextAvailableAccount,
+  getActiveMuseAccount,
+  listMuseAccounts,
+  listReadyMuseAccounts,
+  setAccountQuotaExhausted,
+  setAccountReady,
+  setActiveMuseAccount,
+  type MuseAccount,
+} from "../db/accounts.js";
 import type { DB } from "../db/index.js";
 import { getDailyQuota, getImageQuota } from "../db/quota.js";
 import { logRunEvent, moveRun } from "../db/runs.js";
@@ -714,8 +723,8 @@ export class BatchRunner {
           if (this.canceling()) return;
           const out = await this.pollBang(f, isImageBatch);
           if (out.pause === "quota" && rrMode()) {
-            // Chế độ Luân phiên (CON-220): 1 tài khoản hết lượt thì đánh dấu tài khoản đó, nếu còn tài khoản khác thì xếp lại dòng ngay.
-            const avail = listMuseAccounts(this.db).filter((a) => !a.quotaExhaustedAt);
+            // Chế độ Luân phiên (CON-220, CON-244): 1 tài khoản hết lượt thì đánh dấu tài khoản đó, nếu còn tài khoản sẵn sàng khác thì xếp lại dòng ngay.
+            const avail = listReadyMuseAccounts(this.db);
             if (avail.length > 0) {
               if (f.run.anhPhase !== "back" && f.run.anhPhase !== HOOK_PHASE) {
                 this.requeueQuotaRun(f.run, "paused_quota", "Muse báo hết lượt", f.run.accountName ?? `Tài khoản #${f.accountId}`, avail[0]!.name);
@@ -729,12 +738,12 @@ export class BatchRunner {
           if (out.finished) {
             inflight.delete(f.run.id);
             await this.bot.closeTab?.(f.tab).catch(() => {});
-            // CON-242: ở chế độ Luân phiên, nếu tài khoản này đã hết token và không còn tab nào đang dở thì đóng luôn
+            // CON-242, CON-244: ở chế độ Luân phiên, nếu tài khoản này đã hết token (hoặc bị mất đăng nhập) và không còn tab nào đang dở thì đóng luôn
             // trình duyệt của tài khoản đó để giải phóng RAM ngay trong lúc các tài khoản khác vẫn chạy tiếp.
             if (rrMode()) {
               const acc = listMuseAccounts(this.db).find((a) => a.id === f.accountId);
               const stillRunning = [...inflight.values()].some((x) => x.accountId === f.accountId);
-              if (acc?.quotaExhaustedAt && !stillRunning) {
+              if ((acc?.quotaExhaustedAt || !acc?.readyAt) && !stillRunning) {
                 await this.bot.closeAccount?.(f.accountId).catch(() => {});
               }
             }
@@ -746,7 +755,7 @@ export class BatchRunner {
         if (this.canceling()) return;
         const isRoundRobin = rrMode();
         const sending = this.active?.mode === "full" && !this.stopRequested() && !blocked;
-        // Chọn tài khoản tiếp theo còn chỗ và đã hết thời gian nghỉ (CON-220):
+        // Chọn tài khoản tiếp theo đã đăng nhập, còn chỗ và đã hết thời gian nghỉ (CON-220, CON-244):
         const pickAccount = (): MuseAccount | undefined => {
           if (!isRoundRobin) {
             if (inflight.size >= this.parallel()) return undefined;
@@ -754,7 +763,7 @@ export class BatchRunner {
             return getActiveMuseAccount(this.db);
           }
           if (inflight.size >= this.totalParallel()) return undefined;
-          const avail = listMuseAccounts(this.db).filter((a) => !a.quotaExhaustedAt);
+          const avail = listReadyMuseAccounts(this.db);
           if (!avail.length) return undefined;
           const ordered = [...avail.filter((a) => a.id > lastPickedAccId), ...avail.filter((a) => a.id <= lastPickedAccId)];
           for (const acc of ordered) {
@@ -768,12 +777,10 @@ export class BatchRunner {
 
         const hasRoom = isRoundRobin
           ? inflight.size < this.totalParallel() &&
-            listMuseAccounts(this.db)
-              .filter((a) => !a.quotaExhaustedAt)
-              .some((acc) => {
-                const cap = isImageBatch ? (acc.maxImageStreams || 2) : (acc.maxVideoStreams || 3);
-                return [...inflight.values()].filter((f) => f.accountId === acc.id).length < cap;
-              })
+            listReadyMuseAccounts(this.db).some((acc) => {
+              const cap = isImageBatch ? (acc.maxImageStreams || 2) : (acc.maxVideoStreams || 3);
+              return [...inflight.values()].filter((f) => f.accountId === acc.id).length < cap;
+            })
           : inflight.size < this.parallel();
 
         // Dòng lỗi (CON-91) chỉ chạy lại khi mọi dòng khác đã xong, từng dòng một, sau khi nghỉ.
@@ -790,14 +797,23 @@ export class BatchRunner {
               : batch.source === "nv"
                 ? await this.sendNv(next, targetAcc, isRoundRobin)
                 : await this.sendBang(next, targetAcc, isRoundRobin);
-          if (out.pause === "quota" && isRoundRobin) {
-            const avail = listMuseAccounts(this.db).filter((a) => !a.quotaExhaustedAt);
+          if ((out.pause === "quota" || out.pause === "login") && isRoundRobin) {
+            const avail = listReadyMuseAccounts(this.db);
             if (avail.length > 0) {
-              if (next.anhPhase !== "back" && next.anhPhase !== HOOK_PHASE) {
+              if (out.pause === "login") {
+                moveRun(
+                  this.db,
+                  next.id,
+                  "paused_login",
+                  "queued",
+                  `Tài khoản ${targetAcc.name} chưa đăng nhập Muse → tự động rút tài khoản này và chuyển dòng sang ${avail[0]!.name}`,
+                  { sentAt: null },
+                );
+              } else if (next.anhPhase !== "back" && next.anhPhase !== HOOK_PHASE) {
                 this.requeueQuotaRun(next, "paused_quota", "Muse báo hết lượt", targetAcc.name, avail[0]!.name);
               }
             } else {
-              blocked = "quota";
+              blocked = out.pause;
             }
             const stillRunning = [...inflight.values()].some((x) => x.accountId === targetAcc.id);
             if (!stillRunning) {
@@ -845,18 +861,17 @@ export class BatchRunner {
             await this.bot.closeExtraProfiles?.().catch(() => {});
             return this.setBatch(batch.id, "done", null);
           }
-          if (isRoundRobin && listMuseAccounts(this.db).every((a) => !!a.quotaExhaustedAt)) {
+          if (isRoundRobin && listReadyMuseAccounts(this.db).length === 0) {
             await this.bot.closeExtraProfiles?.().catch(() => {});
-            return this.setBatch(batch.id, "paused", "quota");
+            const anyReady = listMuseAccounts(this.db).some((a) => !!a.readyAt);
+            return this.setBatch(batch.id, "paused", anyReady ? "quota" : "login");
           }
         }
 
         this.noticeBang(batch, inflight, blocked);
         const earliestAccSend = isRoundRobin
           ? Math.min(
-              ...listMuseAccounts(this.db)
-                .filter((a) => !a.quotaExhaustedAt)
-                .map((a) => Math.max(0, (nextSendByAcc.get(a.id) ?? 0) - Date.now())),
+              ...listReadyMuseAccounts(this.db).map((a) => Math.max(0, (nextSendByAcc.get(a.id) ?? 0) - Date.now())),
               Infinity,
             )
           : Math.max(0, nextSendAt - Date.now());
@@ -1156,7 +1171,7 @@ export class BatchRunner {
           known ? `Đã gửi Muse, chờ ${what} trong cuộc trò chuyện` : `Đã gửi Muse, chờ ${what}; Muse chưa đổi sang link riêng của cuộc trò chuyện`,
           { museChatUrl: known ? chatUrl : null, error: null },
         );
-        setMuseReady(this.db, now());
+        setAccountReady(this.db, now(), acc.id);
         setAccountQuotaExhausted(this.db, null, acc.id);
         break;
       } catch (e) {
@@ -1194,8 +1209,10 @@ export class BatchRunner {
           const to = err.code === "login" || err.code === "challenge" ? "paused_login" : "paused_ui";
           moveRun(this.db, run.id, "sending", to, `Chưa gửi: ${err.message}`, { sentAt: null }, err.screenshot);
           if (to === "paused_login") {
-            setMuseReady(this.db, null);
-            await this.bot.bringToFront();
+            setAccountReady(this.db, null, acc.id);
+            const othersReady = roundRobin && listReadyMuseAccounts(this.db).some((a) => a.id !== acc.id);
+            if (!othersReady) await this.bot.bringToFront();
+            else await this.bot.closeTab?.(tab).catch(() => {});
             return { pause: "login" };
           }
           await this.bot.closeTab?.(tab).catch(() => {});

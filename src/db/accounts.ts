@@ -377,13 +377,30 @@ export function setAccountProxy(
 }
 
 /**
- * Tìm tài khoản Muse tiếp theo chưa bị báo hết token (CON-218).
+ * Danh sách các tài khoản Muse sẵn sàng đưa vào chạy đa luồng (Luân phiên, CON-244):
+ * - Chỉ lấy các tài khoản **đã đăng nhập (`!!readyAt`)** và **chưa hết token (`!quotaExhaustedAt`)**.
+ * - Các tài khoản người dùng mới bấm Thêm nhưng chưa đăng nhập (`readyAt === null`) sẽ không bị bật trình duyệt lên.
+ * - Trường hợp dự phòng (khi chưa tài khoản nào ghi `readyAt`, ví dụ lần đầu tiên mở tool): chỉ lấy duy nhất tài khoản
+ *   đang chọn (`activeAccount`) nếu chưa hết token.
+ */
+export function listReadyMuseAccounts(db: DB): MuseAccount[] {
+  const all = listMuseAccounts(db);
+  const ready = all.filter((a) => !!a.readyAt && !a.quotaExhaustedAt);
+  if (ready.length > 0) return ready;
+  const anyEverLoggedIn = all.some((a) => !!a.readyAt);
+  if (anyEverLoggedIn) return [];
+  const active = getActiveMuseAccount(db);
+  return active.quotaExhaustedAt ? [] : [active];
+}
+
+/**
+ * Tìm tài khoản Muse tiếp theo đã đăng nhập và chưa bị báo hết token (CON-218, CON-244).
  * Tìm theo vòng tròn bắt đầu từ tài khoản có `id > fromId`, rồi quay lại từ đầu danh sách.
- * Nếu chỉ có 1 tài khoản hoặc mọi tài khoản khác đều đã hết token thì trả `undefined`.
+ * Nếu chỉ có 1 tài khoản hoặc mọi tài khoản khác đều chưa đăng nhập / đã hết token thì trả `undefined`.
  */
 export function findNextAvailableAccount(db: DB, fromId?: number): MuseAccount | undefined {
   const curId = fromId ?? getActiveMuseAccount(db).id;
-  const list = listMuseAccounts(db).filter((a) => a.id !== curId && !a.quotaExhaustedAt);
+  const list = listReadyMuseAccounts(db).filter((a) => a.id !== curId);
   if (!list.length) return undefined;
   return list.find((a) => a.id > curId) ?? list[0];
 }
