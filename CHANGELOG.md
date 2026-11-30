@@ -2,6 +2,13 @@
 
 Mỗi bản phát hành có một mục `## vX.Y.Z`. Nội dung mục được đăng nguyên văn làm ghi chú trên GitHub Releases và hiện trong tool, ở **Cài đặt → Phiên bản**. Viết bằng tiếng Việt, cho người dùng đọc: nói về thay đổi họ thấy được, không nói về code.
 
+## Chưa phát hành
+
+**Chế độ Luân phiên chỉ bật các tài khoản đã đăng nhập (`Sẵn sàng`); tài khoản chưa đăng nhập không bị mở trình duyệt và không làm ngắt lô.**
+
+- Khi trong bảng có các tài khoản mới thêm còn ở trạng thái **Cần đăng nhập**, chế độ **Luân phiên** (và cơ chế tự đổi tài khoản khi hết token) sẽ tự động bỏ qua các tài khoản đó, chỉ mở trình duyệt và chia dòng cho những tài khoản đang **Sẵn sàng** (đã đăng nhập Muse).
+- Nếu một tài khoản đang chạy Luân phiên chẳng may bị văng đăng nhập giữa chừng, tool chỉ đóng riêng trình duyệt của tài khoản đó và chuyển dòng sang cho các tài khoản đã đăng nhập còn lại làm tiếp, không làm tạm dừng cả lô.
+
 ## v2.19.0
 
 **Tự động đóng các cửa sổ Chrome chạy ngầm để giải phóng RAM và phát âm báo / thông báo màn hình khi lô chạy xong hoặc tạm dừng.**

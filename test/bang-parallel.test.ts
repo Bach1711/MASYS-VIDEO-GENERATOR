@@ -512,7 +512,7 @@ describe("ước lượng thời gian khi chạy song song", () => {
 
 describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () => {
   it("đang chạy song song 3 tab mà tab 3 báo hết lượt: chờ tải nốt tab 1–2 của Tài khoản 1, đóng trình duyệt, chuyển sang Tài khoản 2 chạy tiếp dòng 3–4", async () => {
-    const { addMuseAccount, getActiveMuseAccount, listMuseAccounts } = await import("../src/db/accounts.js");
+    const { addMuseAccount, getActiveMuseAccount, listMuseAccounts, setAccountReady } = await import("../src/db/accounts.js");
     // Dòng 3 ở lần gửi đầu tiên (trên Tài khoản 1) báo hết lượt; lần gửi thứ 2 (trên Tài khoản 2) chạy bình thường.
     const t = setup({
       rows: 4,
@@ -521,6 +521,8 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
       sendFail: (row, nth) => (row === 3 && nth === 1 ? new BotError("quota", "Muse báo hết lượt", true) : undefined),
     });
     addMuseAccount(t.db, "Tài khoản 2");
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 1);
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 2);
     expect(getActiveMuseAccount(t.db).name).toBe("Tài khoản 1");
 
     const batchId = await t.run([1, 2, 3, 4]);
@@ -544,7 +546,7 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
   });
 
   it("watch báo hết lượt trong lúc chờ video: tự đổi sang Tài khoản 2 chạy lại dòng đó; hết sạch mọi tài khoản thì lô mới tạm dừng", async () => {
-    const { addMuseAccount, getActiveMuseAccount, listMuseAccounts } = await import("../src/db/accounts.js");
+    const { addMuseAccount, getActiveMuseAccount, listMuseAccounts, setAccountReady } = await import("../src/db/accounts.js");
     // Cả Tài khoản 1 (nth=1) và Tài khoản 2 (nth=2) đều báo hết lượt ở dòng 2.
     const t = setup({
       rows: 3,
@@ -553,6 +555,8 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
       notice: (row) => (row === 2 ? "quota" : undefined),
     });
     addMuseAccount(t.db, "Tài khoản 2");
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 1);
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 2);
     const batchId = await t.run([1, 2, 3]);
     expect(getBatch(t.db, batchId)).toMatchObject({ status: "paused", pauseReason: "quota" });
     expect(t.sends.map((s) => s.row)).toEqual([1, 2, 2]);
@@ -562,7 +566,7 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
   });
 
   it("chế độ Luân phiên (round_robin, CON-220): chạy đồng thời nhiều tài khoản cùng lúc, nâng tổng số luồng lên tổng các tài khoản, không phải chờ thời gian nghỉ của nhau", async () => {
-    const { addMuseAccount, setAccountStreams, listMuseAccounts } = await import("../src/db/accounts.js");
+    const { addMuseAccount, setAccountStreams, listMuseAccounts, setAccountReady } = await import("../src/db/accounts.js");
     const { setAccountPoolSettings } = await import("../src/db/settings.js");
     const t = setup({
       rows: 8,
@@ -571,8 +575,11 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
     const a2 = addMuseAccount(t.db, "Tài khoản 2");
     const a3 = addMuseAccount(t.db, "Tài khoản 3");
     expect(a2.ok && a3.ok).toBe(true);
-    // Đặt mỗi tài khoản chạy 3 luồng video, tổng luồng tối đa 20, chế độ Luân phiên.
-    for (const acc of listMuseAccounts(t.db)) setAccountStreams(t.db, acc.id, 3, 2);
+    // Đặt mỗi tài khoản đã đăng nhập và chạy 3 luồng video, tổng luồng tối đa 20, chế độ Luân phiên.
+    for (const acc of listMuseAccounts(t.db)) {
+      setAccountReady(t.db, "2026-11-30T01:00:00.000Z", acc.id);
+      setAccountStreams(t.db, acc.id, 3, 2);
+    }
     setAccountPoolSettings(t.db, "round_robin", 20);
 
     const batchId = await t.run([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -595,7 +602,7 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
   });
 
   it("chế độ Luân phiên (CON-220): 1 tài khoản hết token giữa chừng thì tự rút lui, các tài khoản còn lại gánh tiếp dòng đó đến hết lô", async () => {
-    const { addMuseAccount, listMuseAccounts } = await import("../src/db/accounts.js");
+    const { addMuseAccount, listMuseAccounts, setAccountReady } = await import("../src/db/accounts.js");
     const { setAccountPoolSettings } = await import("../src/db/settings.js");
     // Dòng 2 gửi lần đầu (trên Tài khoản 2) bị báo hết lượt; xếp lại thì Tài khoản 1 hoặc 3 sẽ làm tiếp.
     const t = setup({
@@ -605,6 +612,7 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
     });
     addMuseAccount(t.db, "Tài khoản 2");
     addMuseAccount(t.db, "Tài khoản 3");
+    for (const acc of listMuseAccounts(t.db)) setAccountReady(t.db, "2026-11-30T01:00:00.000Z", acc.id);
     setAccountPoolSettings(t.db, "round_robin", 20);
 
     const batchId = await t.run([1, 2, 3, 4]);
@@ -618,5 +626,37 @@ describe("tự động đổi tài khoản Muse khi hết token (CON-218)", () =
     // khi cả lô chạy xong thì tự đóng các hồ sơ Chrome phụ để giải phóng RAM.
     expect(t.closedAccounts).toContain(2);
     expect(t.extraProfilesClosed()).toBeGreaterThan(0);
+  });
+
+  it("chế độ Luân phiên (CON-244): chỉ dùng các tài khoản đã đăng nhập (Sẵn sàng), bỏ qua tài khoản chưa đăng nhập; nếu 1 tài khoản bị văng đăng nhập giữa chừng thì không làm ngắt lô", async () => {
+    const { addMuseAccount, listMuseAccounts, setAccountReady } = await import("../src/db/accounts.js");
+    const { setAccountPoolSettings } = await import("../src/db/settings.js");
+    const t = setup({
+      rows: 5,
+      slow: { 1: 4, 2: 4, 3: 4, 4: 4, 5: 4 },
+      // Giả sử ở dòng 2 (lần gửi đầu tiên, rơi vào Tài khoản 2), Tài khoản 2 bị văng đăng nhập (login).
+      sendFail: (row, nth) => (row === 2 && nth === 1 ? new BotError("login", "Cần đăng nhập Muse", false) : undefined),
+    });
+    addMuseAccount(t.db, "Tài khoản 2");
+    addMuseAccount(t.db, "Tài khoản 3 (chưa đăng nhập)");
+    // Chỉ có Tài khoản 1 và Tài khoản 2 là đã đăng nhập (có readyAt); Tài khoản 3 chưa đăng nhập (readyAt = null).
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 1);
+    setAccountReady(t.db, "2026-11-30T01:00:00.000Z", 2);
+    setAccountReady(t.db, null, 3);
+    setAccountPoolSettings(t.db, "round_robin", 20);
+
+    const batchId = await t.run([1, 2, 3, 4, 5]);
+    expect(getBatch(t.db, batchId)!.status).toBe("done");
+    expect(states(t.db)).toEqual(["1:done", "2:done", "3:done", "4:done", "5:done"]);
+
+    // Tài khoản 3 chưa đăng nhập nên tuyệt đối không được mở tab nào (không có tab nào bắt đầu bằng acc-3-).
+    expect(t.sends.some((s) => s.tab.startsWith("acc-3-"))).toBe(false);
+    // Tài khoản 2 bị văng đăng nhập ở dòng 2 nên tự động rút lui (readyAt về null, đóng trình duyệt acc 2),
+    // và Tài khoản 1 gánh hết các dòng 1..5 về đích thành công!
+    const accs = listMuseAccounts(t.db);
+    expect(accs[0]!.readyAt).toBeTruthy();
+    expect(accs[1]!.readyAt).toBeNull();
+    expect(accs[2]!.readyAt).toBeNull();
+    expect(t.closedAccounts).toContain(2);
   });
 });
