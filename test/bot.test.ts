@@ -472,11 +472,11 @@ describe("gửi thử bằng tay (manualSend)", () => {
 });
 
 describe("bảo mật bot", () => {
-  it("code bot không đọc cookie hay xuất phiên đăng nhập ra ngoài hồ sơ", () => {
+  it("code bot không đọc cookie hay xuất phiên đăng nhập ra ngoài hồ sơ (chỉ cho phép addCookies một chiều để nạp Cookie CON-253)", () => {
     const dir = path.resolve("src/bot");
     for (const f of fs.readdirSync(dir)) {
       const src = fs.readFileSync(path.join(dir, f), "utf8");
-      expect(src, f).not.toMatch(/\.cookies\(|addCookies|storageState|document\.cookie/);
+      expect(src, f).not.toMatch(/\.cookies\(|storageState|document\.cookie/);
     }
   });
 });
@@ -841,5 +841,77 @@ describe("trang Bot Muse", () => {
     });
     expect(toggleOn.status).toBe(303);
     expect(getSettings(db).soundNotify).toBe(1);
+  });
+
+  it("phân tích chuỗi Cookie mua tài khoản và nạp nhanh Cookie cho tài khoản Muse (CON-253)", async () => {
+    const { parseMuseCookieString, listMuseAccounts } = await import("../src/db/accounts.js");
+    const { loadConfig } = await import("../src/config.js");
+    const { createApp } = await import("../src/web/app.js");
+
+    // 1. Phân tích chuỗi Cookie có kèm tiền tố cách nhau bằng dấu '|' hoặc nhãn '3.Cookies:'
+    const sampleVendor = "3.Cookies:e@Y55j8dv%8s9RYo|wd=1920x1080; dpr=1; hatch_native_auth_device=v1%3Adev123; hatch_sess=sess_token_abc123";
+    const p1 = parseMuseCookieString(sampleVendor);
+    expect(p1.ok).toBe(true);
+    if (p1.ok) {
+      expect(p1.cookies.map((c) => c.name)).toEqual(["wd", "dpr", "hatch_native_auth_device", "hatch_sess"]);
+      expect(p1.cookies.find((c) => c.name === "hatch_sess")?.value).toBe("sess_token_abc123");
+      expect(p1.cookies.find((c) => c.name === "hatch_sess")?.domain).toBe(".muse.ai");
+    }
+
+    // 2. Phân tích định dạng JSON Cookie
+    const pJson = parseMuseCookieString(JSON.stringify([{ name: "hatch_sess", value: "json_val_1", domain: ".muse.ai" }]));
+    expect(pJson.ok).toBe(true);
+    if (pJson.ok) expect(pJson.cookies[0]?.value).toBe("json_val_1");
+
+    // 3. Chuỗi trống hoặc không có cặp key=value hợp lệ
+    expect(parseMuseCookieString("   ").ok).toBe(false);
+    expect(parseMuseCookieString("khong_co_dau_bang").ok).toBe(false);
+
+    // 4. Thêm tài khoản mới kèm Cookie (phiên sống -> tự chuyển sang Sẵn sàng) và nạp Cookie cho tài khoản có sẵn
+    const db = dbWithRun();
+    const config = loadConfig({ ...FAKE_KEY_ENV, MASYS_DATA_DIR: tmp });
+    const importedCalls: { dir: string; count: number }[] = [];
+    let nextImportState: "ready" | "login" = "ready";
+    const fake = {
+      isOpen: false,
+      send: async () => ({ chatUrl: "x" }),
+      check: async () => ({ state: "ready" as const }),
+      importProfileCookies: async (dir: string, cookies: unknown[]) => {
+        importedCalls.push({ dir, count: cookies.length });
+        return { state: nextImportState, usageText: nextImportState === "ready" ? "92% còn lại" : undefined };
+      },
+      open: async () => {},
+      close: async () => {},
+    } as unknown as MuseBot;
+    const app = createApp(config, db, { bot: fake });
+
+    const addRes = await app.request("/bot/accounts/add", {
+      method: "POST",
+      body: new URLSearchParams({
+        name: "Acc Cookie 1",
+        cookies: "pass123|wd=1920x1080; hatch_sess=live_session_1",
+      }),
+    });
+    expect(addRes.status).toBe(303);
+    expect(decodeURIComponent(addRes.headers.get("location") ?? "")).toContain("đăng nhập thành công (Sẵn sàng · 92% còn lại)");
+    const acc1 = listMuseAccounts(db).find((a) => a.name === "Acc Cookie 1")!;
+    expect(acc1.readyAt).toBeTruthy();
+    expect(acc1.usageText).toBe("92% còn lại");
+    expect(importedCalls.length).toBe(1);
+    expect(importedCalls[0]?.count).toBe(2);
+
+    // 5. Nếu Cookie đã hết hạn (state === "login") thì tài khoản giữ ở Cần đăng nhập và báo rõ cho người dùng
+    nextImportState = "login";
+    const importExpired = await app.request("/bot/accounts/import-cookies", {
+      method: "POST",
+      body: new URLSearchParams({
+        id: String(acc1.id),
+        cookies: "wd=1920x1080; hatch_sess=expired_session",
+      }),
+    });
+    expect(importExpired.status).toBe(303);
+    expect(decodeURIComponent(importExpired.headers.get("location") ?? "")).toContain("phiên trong Cookie đã hết hạn");
+    const acc1After = listMuseAccounts(db).find((a) => a.id === acc1.id)!;
+    expect(acc1After.readyAt).toBeNull();
   });
 });

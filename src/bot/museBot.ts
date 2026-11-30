@@ -598,6 +598,43 @@ export class MuseBot {
   }
 
   /**
+   * Nạp danh sách Cookie vào một hồ sơ Chrome cụ thể và kiểm tra ngay xem phiên đã đăng nhập thành công chưa (CON-253).
+   * Nếu hồ sơ đó đang mở sẵn (hồ sơ chính hoặc hồ sơ phụ) thì nạp thẳng vào context đang mở và tải lại trang;
+   * nếu chưa mở thì mở tạm context của hồ sơ đó để lưu cookie xuống đĩa, kiểm tra trạng thái rồi đóng lại để giải phóng RAM.
+   */
+  async importProfileCookies(
+    profileDir: string,
+    cookies: { name: string; value: string; domain: string; path: string; secure?: boolean; sameSite?: "Lax" | "None" | "Strict" }[],
+  ): Promise<CheckResult> {
+    const primaryDir = this.resolveProfileDir();
+    if (this.ctx && (this.openedProfileDir ?? primaryDir) === profileDir) {
+      await this.ctx.addCookies(cookies);
+      return await this.check({ reload: true });
+    }
+    const extra = this.extraProfiles.get(profileDir);
+    if (extra?.ctx) {
+      await extra.ctx.addCookies(cookies);
+      const p = extra.ctx.pages().find((x) => !x.isClosed()) ?? (await extra.ctx.newPage());
+      await p.goto(this.o.museUrl(), { waitUntil: "domcontentloaded" });
+      const state = await this.classify(p);
+      const usageText = state === "ready" ? await this.readUsageOnPage(p) : undefined;
+      return { state, url: stripQuery(p.url()), usageText };
+    }
+    let tempCtx: BrowserContext | undefined;
+    try {
+      tempCtx = await this.launchDir(profileDir, () => {});
+      await tempCtx.addCookies(cookies);
+      const p = tempCtx.pages().find((x) => !x.isClosed()) ?? (await tempCtx.newPage());
+      await p.goto(this.o.museUrl(), { waitUntil: "domcontentloaded" });
+      const state = await this.classify(p);
+      const usageText = state === "ready" ? await this.readUsageOnPage(p) : undefined;
+      return { state, url: stripQuery(p.url()), usageText };
+    } finally {
+      await tempCtx?.close().catch(() => {});
+    }
+  }
+
+  /**
    * Đọc thông tin hạn mức / % token còn lại trên trang Muse (CON-221).
    * Thử đọc ngay trên mặt trang trước; nếu chưa có và thấy nút Settings thì mở nhẹ hộp Settings → Usage để đọc rồi đóng lại.
    */

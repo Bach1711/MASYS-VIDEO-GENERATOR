@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục `## vX.Y.Z`. Nội dung mục được đăng nguyên văn làm ghi chú trên GitHub Releases và hiện trong tool, ở **Cài đặt → Phiên bản**. Viết bằng tiếng Việt, cho người dùng đọc: nói về thay đổi họ thấy được, không nói về code.
 
+## Chưa phát hành
+
+- **Nạp nhanh Cookie đăng nhập cho tài khoản Muse (`CON-253`):**
+  - Hỗ trợ dán nguyên chuỗi Cookie khi mua tài khoản (dạng `pass|wd=1920x1080; datr=...; hatch_sess=...`, `wd=...; hatch_sess=...` hoặc JSON Cookie) ngay lúc bấm **+ Thêm tài khoản Muse** hoặc trong mục **▶ Sửa / Cookie → Nạp Cookie** của từng tài khoản trên trang **Bot Muse** (`/bot`).
+  - Tool tự động nạp Cookie thẳng vào hồ sơ Chrome riêng của tài khoản đó, mở ngầm trang Muse để kiểm tra phiên và chuyển ngay sang trạng thái **Sẵn sàng** (kèm % hạn mức token nếu có) mà không cần mở hòm thư lấy mã OTP 6 số.
+
 ## v2.19.2
 
 **Cập nhật prompt hệ thống tạo video (không tính hook) để Muse tạo liền cả ảnh và video trong 1 lần chạy.**

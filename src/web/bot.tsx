@@ -11,6 +11,7 @@ import {
   getActiveMuseAccount,
   getMuseAccount,
   listMuseAccounts,
+  parseMuseCookieString,
   renameMuseAccount,
   resolveAccountProfileDir,
   setAccountProxy,
@@ -292,28 +293,44 @@ export function registerBotRoutes(app: Hono, deps: BotDeps) {
                           )}
                           <details style="display:inline-block">
                             <summary class="small" style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--card)">
-                              Sửa
+                              Sửa / Cookie
                             </summary>
-                            <div class="row" style="margin-top:6px;align-items:center">
-                              <form method="post" action="/bot/accounts/rename" class="row" style="align-items:center">
+                            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px">
+                              <form method="post" action="/bot/accounts/import-cookies" class="row" style="align-items:center">
                                 <input type="hidden" name="id" value={String(acc.id)} />
-                                <input type="text" name="name" value={acc.name} required maxlength={60} aria-label={`Tên mới cho ${acc.name}`} style="width:150px;flex:none" />
-                                <button type="submit" class="secondary small">
-                                  Lưu tên
+                                <input
+                                  type="text"
+                                  name="cookies"
+                                  required
+                                  placeholder="Dán chuỗi Cookie đăng nhập nhanh (wd=…; hatch_sess=…)"
+                                  aria-label={`Cookie cho ${acc.name}`}
+                                  style="width:240px;flex:none;font-size:12px"
+                                />
+                                <button type="submit" class="secondary small" disabled={!!locked} title="Nạp Cookie thẳng vào hồ sơ Chrome và tự kiểm tra phiên">
+                                  Nạp Cookie
                                 </button>
                               </form>
-                              {accounts.length > 1 && (
-                                <form
-                                  method="post"
-                                  action="/bot/accounts/delete"
-                                  onsubmit={`return confirm('Xoá tài khoản "${acc.name.replace(/'/g, "")}" khỏi danh sách?')`}
-                                >
+                              <div class="row" style="align-items:center">
+                                <form method="post" action="/bot/accounts/rename" class="row" style="align-items:center">
                                   <input type="hidden" name="id" value={String(acc.id)} />
-                                  <button type="submit" class="danger small" disabled={!!locked}>
-                                    Xoá
+                                  <input type="text" name="name" value={acc.name} required maxlength={60} aria-label={`Tên mới cho ${acc.name}`} style="width:150px;flex:none" />
+                                  <button type="submit" class="secondary small">
+                                    Lưu tên
                                   </button>
                                 </form>
-                              )}
+                                {accounts.length > 1 && (
+                                  <form
+                                    method="post"
+                                    action="/bot/accounts/delete"
+                                    onsubmit={`return confirm('Xoá tài khoản "${acc.name.replace(/'/g, "")}" khỏi danh sách?')`}
+                                  >
+                                    <input type="hidden" name="id" value={String(acc.id)} />
+                                    <button type="submit" class="danger small" disabled={!!locked}>
+                                      Xoá
+                                    </button>
+                                  </form>
+                                )}
+                              </div>
                             </div>
                           </details>
                         </div>
@@ -339,6 +356,12 @@ export function registerBotRoutes(app: Hono, deps: BotDeps) {
               maxlength={200}
               placeholder="Proxy tuỳ chọn (ví dụ: 103.145.22.10:8080:user:pass hoặc để trống)"
               aria-label="Proxy cho tài khoản mới"
+            />
+            <input
+              type="text"
+              name="cookies"
+              placeholder="Cookie đăng nhập nhanh tuỳ chọn (dán nguyên dòng Cookie bên bán cấp)"
+              aria-label="Cookie cho tài khoản mới"
             />
             <button type="submit">+ Thêm tài khoản Muse</button>
           </form>
@@ -467,12 +490,72 @@ export function registerBotRoutes(app: Hono, deps: BotDeps) {
     return c.html(render(ok ? <Alert kind="ok">{ok}</Alert> : err ? <Alert kind="warn">{err}</Alert> : undefined));
   });
 
+  async function applyAccountCookies(acc: MuseAccount, rawCookies: string): Promise<{ ok: true; ready: boolean; message: string } | { ok: false; message: string }> {
+    const parsed = parseMuseCookieString(rawCookies, getSettings(db).museUrl);
+    if (!parsed.ok) return parsed;
+    if (!bot) {
+      return { ok: false, message: "Trình duyệt bot chưa sẵn sàng trong lần chạy này để nạp Cookie." };
+    }
+    try {
+      const dir = resolveAccountProfileDir(deps.config.dataDir, acc.profileDir);
+      const res = await bot.importProfileCookies(dir, parsed.cookies);
+      logger.info({ accountId: acc.id, name: acc.name, cookieCount: parsed.cookies.length, state: res.state }, "Đã nạp Cookie vào hồ sơ tài khoản Muse");
+      if (res.state === "ready") {
+        setAccountReady(db, new Date().toISOString(), acc.id);
+        setAccountQuotaExhausted(db, null, acc.id);
+        if (res.usageText) setAccountUsage(db, res.usageText, acc.id);
+        return {
+          ok: true,
+          ready: true,
+          message: `Đã nạp ${parsed.cookies.length} Cookie cho "${acc.name}": đăng nhập thành công (Sẵn sàng${res.usageText ? ` · ${res.usageText}` : ""}).`,
+        };
+      }
+      setAccountReady(db, null, acc.id);
+      return {
+        ok: true,
+        ready: false,
+        message: `Đã nạp ${parsed.cookies.length} Cookie vào hồ sơ "${acc.name}", nhưng phiên trong Cookie đã hết hạn hoặc cần xác minh thêm (${STATE_TEXT[res.state]}). Hãy bấm Mở trình duyệt để đăng nhập bằng mã OTP.`,
+      };
+    } catch (e) {
+      logger.warn({ err: e, accountId: acc.id, name: acc.name }, "Lỗi khi nạp Cookie tài khoản Muse");
+      return { ok: false, message: `Không nạp được Cookie vào Chrome cho "${acc.name}": ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
   app.post("/bot/accounts/add", async (c) => {
     const body = await c.req.parseBody();
+    const rawCookies = String(body.cookies ?? "").trim();
+    if (rawCookies) {
+      const parsed = parseMuseCookieString(rawCookies, getSettings(db).museUrl);
+      if (!parsed.ok) return c.html(render(<Alert kind="warn">{parsed.message}</Alert>), 400);
+    }
     const r = addMuseAccount(db, String(body.name ?? ""), String(body.proxy ?? ""));
     if (!r.ok) return c.html(render(<Alert kind="warn">{r.message}</Alert>), 400);
-    logger.info({ accountId: r.account.id, name: r.account.name, hasProxy: !!r.account.proxy }, "Đã thêm tài khoản Muse");
-    return c.redirect(`/bot?ok=${encodeURIComponent(`Đã thêm tài khoản "${r.account.name}"${r.account.proxy ? " (đã gắn Proxy)" : ""}. Bấm Mở trình duyệt để đăng nhập Muse.`)}`, 303);
+    logger.info({ accountId: r.account.id, name: r.account.name, hasProxy: !!r.account.proxy, hasCookies: !!rawCookies }, "Đã thêm tài khoản Muse");
+    if (rawCookies) {
+      const cookieRes = await applyAccountCookies(r.account, rawCookies);
+      if (!cookieRes.ok) {
+        return c.html(render(<Alert kind="warn">{`Đã thêm "${r.account.name}", nhưng ${cookieRes.message}`}</Alert>), 400);
+      }
+      if (!cookieRes.ready) {
+        return c.redirect(`/bot?loi=${encodeURIComponent(cookieRes.message)}`, 303);
+      }
+      return c.redirect(`/bot?ok=${encodeURIComponent(cookieRes.message)}`, 303);
+    }
+    return c.redirect(`/bot?ok=${encodeURIComponent(`Đã thêm tài khoản "${r.account.name}"${r.account.proxy ? " (đã gắn Proxy)" : ""}. Bấm Mở trình duyệt hoặc dán Cookie để đăng nhập Muse.`)}`, 303);
+  });
+
+  app.post("/bot/accounts/import-cookies", async (c) => {
+    const blocked = lockReason();
+    if (blocked) return c.html(render(<Alert kind="warn">{blocked}</Alert>), 409);
+    const body = await c.req.parseBody();
+    const id = Number(body.id);
+    const acc = getMuseAccount(db, id);
+    if (!acc) return c.html(render(<Alert kind="warn">Không tìm thấy tài khoản này.</Alert>), 400);
+    const cookieRes = await applyAccountCookies(acc, String(body.cookies ?? ""));
+    if (!cookieRes.ok) return c.html(render(<Alert kind="warn">{cookieRes.message}</Alert>), 400);
+    if (!cookieRes.ready) return c.redirect(`/bot?loi=${encodeURIComponent(cookieRes.message)}`, 303);
+    return c.redirect(`/bot?ok=${encodeURIComponent(cookieRes.message)}`, 303);
   });
 
   app.post("/bot/accounts/select", async (c) => {

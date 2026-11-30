@@ -24,6 +24,115 @@ export interface MuseAccount {
 
 const MAX_NAME_LEN = 60;
 const MAX_PROXY_LEN = 200;
+const MAX_COOKIE_LEN = 20_000;
+
+export interface ParsedMuseCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  sameSite: "Lax" | "None" | "Strict";
+}
+
+/**
+ * Phân tích chuỗi Cookie Muse người dùng dán vào khi mua tài khoản (CON-253):
+ * - Hỗ trợ chuỗi tiêu chuẩn `key1=val1; key2=val2; ...`
+ * - Hỗ trợ chuỗi có kèm tiền tố cách nhau bằng dấu `|` (như `mk|wd=1920x1080; dpr=1; hatch_sess=...` hoặc `email|pass|cookies`)
+ * - Hỗ trợ mảng JSON cookie xuất từ extension (`[{"name":"...","value":"..."}]`)
+ * Tuyệt đối không lưu chuỗi cookie thô vào SQLite hay log; chỉ chuyển thành danh sách cookie để nạp thẳng vào hồ sơ Chrome.
+ */
+export function parseMuseCookieString(
+  raw: string | null | undefined,
+  museUrl = "https://muse.ai/",
+): { ok: true; cookies: ParsedMuseCookie[] } | { ok: false; message: string } {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return { ok: false, message: "Chưa dán chuỗi Cookie." };
+  if (trimmed.length > MAX_COOKIE_LEN) return { ok: false, message: "Chuỗi Cookie quá dài." };
+
+  let baseDomain = ".muse.ai";
+  try {
+    const host = new URL(museUrl).hostname.toLowerCase();
+    if (host && host !== "localhost" && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const parts = host.split(".");
+      baseDomain = parts.length >= 2 ? `.${parts.slice(-2).join(".")}` : host;
+    }
+  } catch {
+    /* giữ mặc định .muse.ai */
+  }
+
+  const pairs = new Map<string, { value: string; domain?: string; path?: string }>();
+
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const arr = JSON.parse(trimmed) as unknown[];
+      for (const item of arr) {
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          const name = typeof rec.name === "string" ? rec.name.trim() : "";
+          const value = typeof rec.value === "string" ? rec.value.trim() : "";
+          const domain = typeof rec.domain === "string" ? rec.domain.trim() : undefined;
+          const p = typeof rec.path === "string" ? rec.path.trim() : undefined;
+          if (name && value && /^[A-Za-z0-9_.-]+$/.test(name)) {
+            pairs.set(name, { value, domain, path: p });
+          }
+        }
+      }
+    } catch {
+      return { ok: false, message: "Định dạng JSON Cookie không hợp lệ." };
+    }
+  } else {
+    // Nếu chuỗi có dấu '|' (ví dụ "email|pass|cookie1=a; cookie2=b" hoặc "token|wd=1920x1080; ..."),
+    // lấy phần có chứa dấu '=' và ';' ở phía sau dấu '|'.
+    let cookiePart = trimmed;
+    if (cookiePart.includes("|")) {
+      const segments = cookiePart.split("|").map((s) => s.trim()).filter(Boolean);
+      const withSemi = segments.find((s) => s.includes("=") && s.includes(";"));
+      const withEq = [...segments].reverse().find((s) => /^[A-Za-z0-9_.-]+=/.test(s));
+      cookiePart = withSemi ?? withEq ?? segments[segments.length - 1] ?? cookiePart;
+    }
+    // Bỏ tiền tố "Cookie:" hoặc "3.Cookies:" nếu người dùng copy cả dòng nhãn
+    cookiePart = cookiePart.replace(/^(?:\d+\s*[.)]\s*)?cookies?\s*:\s*/i, "").trim();
+    if (cookiePart.includes("|")) {
+      const afterPipe = cookiePart.split("|").pop()?.trim();
+      if (afterPipe && afterPipe.includes("=")) cookiePart = afterPipe;
+    }
+
+    const ATTR_NAMES = new Set(["path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority"]);
+    for (const chunk of cookiePart.split(/[;\r\n]+/)) {
+      const piece = chunk.trim();
+      if (!piece) continue;
+      const eq = piece.indexOf("=");
+      if (eq <= 0) continue;
+      const name = piece.slice(0, eq).trim();
+      const value = piece.slice(eq + 1).trim();
+      if (!name || !value) continue;
+      if (ATTR_NAMES.has(name.toLowerCase())) continue;
+      if (!/^[A-Za-z0-9_.-]+$/.test(name)) continue;
+      pairs.set(name, { value });
+    }
+  }
+
+  if (pairs.size === 0) {
+    return {
+      ok: false,
+      message: "Không tìm thấy cặp Cookie hợp lệ nào (ví dụ đúng: wd=1920x1080; hatch_sess=... hoặc nguyên dòng Cookie bên bán cấp).",
+    };
+  }
+
+  const cookies: ParsedMuseCookie[] = [];
+  for (const [name, info] of pairs.entries()) {
+    cookies.push({
+      name,
+      value: info.value,
+      domain: info.domain || baseDomain,
+      path: info.path || "/",
+      secure: true,
+      sameSite: "Lax",
+    });
+  }
+  return { ok: true, cookies };
+}
 
 export function accountNameProblem(raw: string): string | undefined {
   const s = raw.trim();
