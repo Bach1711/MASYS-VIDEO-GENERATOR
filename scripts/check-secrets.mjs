@@ -60,7 +60,7 @@ function dataFiles(dir) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
-      if (e.name === "bot-profile" || e.name === "screenshots") continue;
+      if (e.name === "bot-profile" || e.name === "bot-profiles" || e.name === "screenshots") continue;
       out.push(...dataFiles(path.join(dir, e.name)));
     } else out.push(path.join(dir, e.name));
   }
